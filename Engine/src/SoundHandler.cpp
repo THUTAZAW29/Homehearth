@@ -177,29 +177,34 @@ irrklang::ISound* SoundHandler::PlaySound(const std::string& name, const audio_t
         if (m_soundEngine->isCurrentlyPlaying(m_iterator->second) && data.isUnique)
             return sound;
 
-        if(data.is3D)
+        float volume = (data.volume <= 0.1f) ? 1.0f : data.volume;
+        volume *= m_masterVolume;
+
+        if (data.is3D)
         {
             sound = m_soundEngine->play3D(m_soundSources[name], { data.position.x, data.position.y, data.position.z },
-                data.playLooped, true, false, false);
+                data.playLooped, true, true, false); // Start paused (true) so we can set settings safely
 
-            const float minDist = (data.minDistance <= 0) ? m_soundEngine->getDefault3DSoundMinDistance() : data.minDistance;
-            float volume = (data.volume <= 0.1f) ? 1.0f : data.volume;
-            volume *= m_masterVolume;
-
-            sound->setMinDistance(minDist);
-            sound->setVolume(data.volume);
-            sound->setIsPaused(false);
+            if (sound) // <--- SAFETY CHECK: Only run this if sound loaded!
+            {
+                const float minDist = (data.minDistance <= 0) ? m_soundEngine->getDefault3DSoundMinDistance() : data.minDistance;
+                sound->setMinDistance(minDist);
+                sound->setVolume(volume);
+                sound->setIsPaused(false); // Now unpause it
+            }
         }
         else
         {
-            sound = m_soundEngine->play2D(m_soundSources[name], data.playLooped, true, false, false);
-            float volume = (data.volume <= 0.1f) ? 1.0f : data.volume;
-            volume *= m_masterVolume;
-        	sound->setVolume(volume);
-            sound->setIsPaused(false);
+            sound = m_soundEngine->play2D(m_soundSources[name], data.playLooped, true, true, false); // Start paused
+
+            if (sound) // <--- SAFETY CHECK: Only run this if sound loaded!
+            {
+                sound->setVolume(volume);
+                sound->setIsPaused(false); // Now unpause it
+            }
         }
     }
-
+    // If sound didn't load, this simply returns nullptr and doesn't crash!
     return sound;
 }
 
