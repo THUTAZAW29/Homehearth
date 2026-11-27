@@ -2,6 +2,7 @@
 workspace "Workspace"
     system "Windows"
     architecture "x86_64"
+    toolset "msc-v143" -- Visual Studio 2022 compiler (premake alpha16 has no vs2022 action; generate with vs2019)
     flags { 
         "MultiProcessorCompile" 
     }

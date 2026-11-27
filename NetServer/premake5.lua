@@ -69,6 +69,10 @@ project "NetServer"
             "WIN32",
             "_CRT_SECURE_NO_WARNINGS"
         }
+        -- The server also loads models through Assimp, so it needs the same runtime DLLs next to its exe
+        postbuildcommands {
+            'xcopy /Y /D "$(SolutionDir)Assets\\Dlls\\*.dll" "$(TargetDir)"'
+        }
 
 
     -- Define a macro/symbol which applies only to debug builds.
