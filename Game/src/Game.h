@@ -4,12 +4,22 @@
 #include "ModelIdentifier.h"
 #include "ParticleSystem.h"
 #include "Cycler.h"
+#include "SnapshotInterpolation.h"
+#include "LagSimulator.h"
 
 class Game : public Engine
 {
 private:
 	std::chrono::system_clock::time_point m_timeThen;
 	std::unordered_map<uint32_t, Entity> m_gameEntities;
+
+	SnapshotInterpolator m_interpolator;
+	LagSimulator m_lagSim;
+	bool m_releasingDelayed = false;   // true while LagSimulator hands back held messages
+	double m_snapshotTime = -1.0;      // server time of the snapshot being read, -1 otherwise
+	void ApplyNetworkDebugOptions();
+	void UpdateNetworkDebugKeys();
+	bool IsLocalPlayer(const Entity& e);
 
 	GridSystem m_grid;
 	uint32_t m_money;

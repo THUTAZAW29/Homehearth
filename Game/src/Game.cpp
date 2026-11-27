@@ -11,6 +11,12 @@
 
 using namespace std::placeholders;
 
+static double NowSeconds()
+{
+	using namespace std::chrono;
+	return duration<double>(steady_clock::now().time_since_epoch()).count();
+}
+
 Game::Game()
 	: m_client(std::bind(&Game::CheckIncoming, this, _1), std::bind(&Game::OnClientDisconnect, this))
 	, Engine()
@@ -49,6 +55,11 @@ void Game::UpdateNetwork(float deltaTime)
 	if (m_client.IsConnected())
 	{
 		m_client.Update();
+
+		// Hand back snapshots the lag simulator has held long enough
+		m_releasingDelayed = true;
+		m_lagSim.Release(NowSeconds(), [&](message<GameMsg>& delayed) { CheckIncoming(delayed); });
+		m_releasingDelayed = false;
 
 		//pingCheck += deltaTime;
 
@@ -102,6 +113,8 @@ bool Game::OnStartup()
 
 	sceneHelp::CreateOptionsScene(this);
 
+	ApplyNetworkDebugOptions();
+
 	// Set Current Scene
 	SetScene("MainMenu");
 	GetScene("Game").GetRegistry()->on_destroy<comp::House>().connect<&Game::OnHouseDestroy>(this);
@@ -112,6 +125,8 @@ bool Game::OnStartup()
 void Game::OnUserUpdate(float deltaTime)
 {
 	this->UpdateInput();
+	this->UpdateNetworkDebugKeys();
+	m_interpolator.Update(deltaTime, GetScene("Game"));
 
 	//scene.ForEachComponent<comp::Light>([&](Entity e, comp::Light& l)
 	//	{
@@ -148,6 +163,10 @@ void Game::OnShutdown()
 
 void Game::CheckIncoming(message<GameMsg>& msg)
 {
+	// Debug lag simulation: hold the snapshot back; UpdateNetwork hands it back later.
+	if (!m_releasingDelayed && m_lagSim.Intercept(msg, NowSeconds()))
+		return;
+
 	switch (msg.header.id)
 	{
 	case GameMsg::Client_Accepted:
@@ -172,6 +191,10 @@ void Game::CheckIncoming(message<GameMsg>& msg)
 	}
 	case GameMsg::Game_Snapshot:
 	{
+		double serverTime;
+		msg >> serverTime; // the server writes it last, so it is read first
+		m_interpolator.OnServerTime(serverTime);
+
 		uint32_t count;
 		msg >> count;
 
@@ -192,7 +215,9 @@ void Game::CheckIncoming(message<GameMsg>& msg)
 				skip = true;
 			}
 
+			m_snapshotTime = serverTime;
 			UpdateEntityFromMessage(entity, msg, skip);
+			m_snapshotTime = -1.0;
 		}
 
 		break;
@@ -953,6 +978,50 @@ ParticleSystem* Game::GetParticleSystem()
 	return &m_particles;
 }
 
+bool Game::IsLocalPlayer(const Entity& e)
+{
+	Entity local;
+	return GetLocalPlayer(local) && local == e;
+}
+
+// Options.opt keys (missing keys read as "0"):
+//   NetInterpolationOff 1   -> start with interpolation disabled
+//   NetInterpDelayMs    N   -> interpolation delay (default 100)
+//   LagSimLatencyMs / LagSimJitterMs / LagSimLossPercent -> simulated bad network
+void Game::ApplyNetworkDebugOptions()
+{
+	auto option = [](const char* name) { return std::stof(OptionSystem::Get().GetOption(name)); };
+
+	const float delayMs = option("NetInterpDelayMs");
+	if (delayMs > 0.0f)
+		m_interpolator.SetDelay(delayMs / 1000.0f);
+	if (option("NetInterpolationOff") != 0.0f)
+		m_interpolator.SetEnabled(false, GetScene("Game"));
+
+	m_lagSim.latencyMs = option("LagSimLatencyMs");
+	m_lagSim.jitterMs = option("LagSimJitterMs");
+	m_lagSim.lossPercent = option("LagSimLossPercent");
+}
+
+// F9: interpolation on/off. F10: lag simulation off <-> 150 ms + 50 ms jitter + 5% loss.
+// Handy for recording side-by-side comparisons.
+void Game::UpdateNetworkDebugKeys()
+{
+	if (InputSystem::Get().CheckKeyboardKey(dx::Keyboard::F9, KeyState::PRESSED))
+	{
+		m_interpolator.SetEnabled(!m_interpolator.IsEnabled(), GetScene("Game"));
+		LOG_INFO("Snapshot interpolation: %s", m_interpolator.IsEnabled() ? "ON" : "OFF");
+	}
+	if (InputSystem::Get().CheckKeyboardKey(dx::Keyboard::F10, KeyState::PRESSED))
+	{
+		const bool on = !m_lagSim.IsActive();
+		m_lagSim.latencyMs = on ? 150.0f : 0.0f;
+		m_lagSim.jitterMs = on ? 50.0f : 0.0f;
+		m_lagSim.lossPercent = on ? 5.0f : 0.0f;
+		LOG_INFO("Lag simulation: %s", on ? "150 ms + 50 ms jitter + 5%% loss" : "OFF");
+	}
+}
+
 bool Game::GetLocalPlayer(Entity& player)
 {
 	if (m_players.find(m_localPID) == m_players.end())
@@ -1023,7 +1092,19 @@ void Game::UpdateEntityFromMessage(Entity e, message<GameMsg>& msg, bool skip)
 				if (!skip)
 				{
 					t.rotation.Normalize();
-					e.AddComponent<comp::Transform>(t);
+					// Snapshots of other entities are interpolated. The local player is applied
+					// directly: delaying it would make the controls feel slower.
+					if (m_snapshotTime >= 0.0 && m_interpolator.IsEnabled() && !IsLocalPlayer(e))
+					{
+						m_interpolator.AddSample(e, t, m_snapshotTime);
+					}
+					else
+					{
+						e.AddComponent<comp::Transform>(t);
+						// Samples taken before this entity was known as the local player would keep overriding it
+						if (e.GetComponent<comp::NetInterpolation>())
+							e.RemoveComponent<comp::NetInterpolation>();
+					}
 				}
 				break;
 			}

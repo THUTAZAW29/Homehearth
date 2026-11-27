@@ -629,6 +629,7 @@ void Simulation::Update(float dt)
 
 		this->SendRemovedEntities();
 
+		m_simTime += dt; // never reset, so snapshot times only move forward for the client
 		this->SendSnapshot();
 
 		m_tick++;
@@ -925,6 +926,8 @@ void Simulation::SendEntities(const std::vector<Entity>& entities, GameMsg msgID
 			msg << count;
 			if (msgID == GameMsg::Game_Snapshot)
 			{
+				// Written last so the client reads it first: when this state was simulated
+				msg << m_simTime;
 				this->BroadcastUDP(msg);
 			}
 			else

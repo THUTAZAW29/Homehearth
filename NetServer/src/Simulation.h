@@ -27,6 +27,7 @@ private:
 	HeadlessEngine* m_pEngine;
 	uint32_t m_gameID;
 	uint32_t m_tick;
+	double m_simTime = 0.0; // seconds simulated since the game started; stamped on every snapshot
 	GridSystem m_grid;
 	Currency m_currency;
 	SpreeHandler m_spreeHandler;
