@@ -125,7 +125,7 @@ bool Game::OnStartup()
 void Game::OnUserUpdate(float deltaTime)
 {
 	this->UpdateInput();
-	this->UpdateNetworkDebugKeys();
+	this->UpdateNetworkDebugKeys(deltaTime);
 	m_interpolator.Update(deltaTime, GetScene("Game"));
 
 	//scene.ForEachComponent<comp::Light>([&](Entity e, comp::Light& l)
@@ -1004,8 +1004,9 @@ void Game::ApplyNetworkDebugOptions()
 }
 
 // F9: interpolation on/off. F10: lag simulation off <-> 150 ms + 50 ms jitter + 5% loss.
-// Handy for recording side-by-side comparisons.
-void Game::UpdateNetworkDebugKeys()
+// Handy for recording side-by-side comparisons. The current state is shown in the window
+// title, because Release builds have no console for the LOG_INFO lines.
+void Game::UpdateNetworkDebugKeys(float dt)
 {
 	if (InputSystem::Get().CheckKeyboardKey(dx::Keyboard::F9, KeyState::PRESSED))
 	{
@@ -1019,6 +1020,19 @@ void Game::UpdateNetworkDebugKeys()
 		m_lagSim.jitterMs = on ? 50.0f : 0.0f;
 		m_lagSim.lossPercent = on ? 5.0f : 0.0f;
 		LOG_INFO("Lag simulation: %s", on ? "150 ms + 50 ms jitter + 5%% loss" : "OFF");
+	}
+
+	static float titleTimer = 0.0f;
+	titleTimer += dt;
+	if (titleTimer >= 0.5f)
+	{
+		titleTimer = 0.0f;
+		char title[200];
+		sprintf_s(title, "Homehearth  |  F9 interpolation: %s (%d ms)  |  F10 lag: %s  |  interpolating %d, holding %d",
+			m_interpolator.IsEnabled() ? "ON" : "OFF", static_cast<int>(m_interpolator.GetDelay() * 1000.0f),
+			m_lagSim.IsActive() ? "ON" : "OFF",
+			m_interpolator.GetEntityCount(), m_interpolator.GetHoldingCount());
+		GetWindow()->SetWindowTextBar(title);
 	}
 }
 

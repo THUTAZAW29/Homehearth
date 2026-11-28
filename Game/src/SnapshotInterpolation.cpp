@@ -68,16 +68,25 @@ void SnapshotInterpolator::AddSample(Entity e, const comp::Transform& received, 
 
 void SnapshotInterpolator::Update(float dt, Scene& scene)
 {
-	if (!m_enabled || !m_hasClock)
+	m_entityCount = 0;
+	m_holdingCount = 0;
+	if (!m_hasClock)
 		return;
 
-	m_clock += dt;
+	m_clock += dt; // keep the clock running while disabled, so re-enabling does not jump
+	if (!m_enabled)
+		return;
+
 	const double renderTime = m_clock - m_delay;
 
 	scene.ForEachComponent<comp::Transform, comp::NetInterpolation>([&](Entity e, comp::Transform& t, comp::NetInterpolation& interp)
 		{
 			if (interp.samples.empty())
 				return;
+
+			m_entityCount++;
+			if (renderTime >= interp.samples.back().time)
+				m_holdingCount++; // no newer data yet: frozen on the last sample
 
 			const auto s = SampleAt(interp.samples, renderTime);
 			t.position = s.position;

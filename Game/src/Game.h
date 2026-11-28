@@ -18,7 +18,7 @@ private:
 	bool m_releasingDelayed = false;   // true while LagSimulator hands back held messages
 	double m_snapshotTime = -1.0;      // server time of the snapshot being read, -1 otherwise
 	void ApplyNetworkDebugOptions();
-	void UpdateNetworkDebugKeys();
+	void UpdateNetworkDebugKeys(float dt);
 	bool IsLocalPlayer(const Entity& e);
 
 	GridSystem m_grid;
