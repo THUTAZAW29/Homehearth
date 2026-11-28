@@ -10,7 +10,11 @@ namespace util {
 	}
 
 	sm::Vector3 Lerp(std::vector<sm::Vector3> points, float t);
-	
+
+	// Call first in main(): makes "../Assets" (and the shaders) resolve even when the exe
+	// is double-clicked from its build folder instead of started from Visual Studio.
+	void UseAssetsWorkingDirectory();
+
 	template<typename T>
 	T BezierCurve(std::vector<T> points, float t)
 	{

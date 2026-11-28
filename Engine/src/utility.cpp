@@ -1,4 +1,28 @@
 #include "EnginePCH.h"
+#include <filesystem>
+
+void util::UseAssetsWorkingDirectory()
+{
+	namespace fs = std::filesystem;
+	std::error_code ec;
+	if (fs::exists("../Assets", ec))
+		return; // already started from the right folder (e.g. Visual Studio F5)
+
+	wchar_t exePath[MAX_PATH];
+	if (GetModuleFileNameW(nullptr, exePath, MAX_PATH) == 0)
+		return;
+
+	// Walk up from the exe's folder to the first folder whose parent holds Assets.
+	// For the build output that is Game/ (where the shaders are compiled to as well).
+	for (fs::path dir = fs::path(exePath).parent_path(); dir.has_relative_path(); dir = dir.parent_path())
+	{
+		if (fs::exists(dir.parent_path() / "Assets", ec))
+		{
+			fs::current_path(dir, ec);
+			return;
+		}
+	}
+}
 
 sm::Vector3 util::Lerp(std::vector<sm::Vector3> points, float t)
 {
