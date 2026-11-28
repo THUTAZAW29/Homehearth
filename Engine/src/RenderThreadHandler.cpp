@@ -3,12 +3,16 @@
 #include "multi_thread_manager.h"
 #include "ShadowPass.h"
 #include <omp.h>
+#include <mutex>
 
 #define INSTANCE thread::RenderThreadHandler::Get()
 #define CONTEXT D3D11Core::Get().DeviceContext()
 
-CRITICAL_SECTION criticalSection;
 CRITICAL_SECTION pushSection;
+// cv's wait condition (ShouldContinue) reads m_jobs and m_isRunning, so both are only
+// touched while holding jobMutex. std::condition_variable requires every thread waiting
+// on it at the same time to use the same mutex; workers used to wait on private ones.
+std::mutex jobMutex;
 std::condition_variable cv;
 bool shouldRender = true;
 
@@ -31,13 +35,16 @@ thread::RenderThreadHandler::RenderThreadHandler()
 	m_objects = nullptr;
 	m_isRunning = false;
 	m_isActive = false;
-	InitializeCriticalSection(&criticalSection);
 	InitializeCriticalSection(&pushSection);
 }
 
 thread::RenderThreadHandler::~RenderThreadHandler()
 {
-	INSTANCE.m_isRunning = false;
+	{
+		// Under the lock, so a worker cannot miss the stop between checking and sleeping
+		std::lock_guard<std::mutex> lock(jobMutex);
+		INSTANCE.m_isRunning = false;
+	}
 	cv.notify_all();
 	if (m_workerThreads)
 	{
@@ -90,7 +97,11 @@ const int thread::RenderThreadHandler::GetStatus(const unsigned int& id)
 
 void thread::RenderThreadHandler::InsertRenderJob(std::function<void(void*, void*)> job)
 {
-	INSTANCE.Get().m_jobs.push_back(job);
+	{
+		std::lock_guard<std::mutex> lock(jobMutex);
+		INSTANCE.Get().m_jobs.push_back(job);
+	}
+	cv.notify_one();
 }
 
 std::function<void(void*, void*)> thread::RenderThreadHandler::GetJob()
@@ -149,7 +160,10 @@ const render_instructions_t thread::RenderThreadHandler::Launch(const int& amoun
 					RenderJob(start, stop, buffer, context);
 				};
 
-				INSTANCE.m_jobs.push_back(f);
+				{
+					std::lock_guard<std::mutex> lock(jobMutex);
+					INSTANCE.m_jobs.push_back(f);
+				}
 				main_start = stop;
 			}
 			cv.notify_all();
@@ -187,7 +201,10 @@ const render_instructions_t thread::RenderThreadHandler::DoShadows(const int& am
 					RenderShadow(start, stop, buffer, context);
 				};
 
-				INSTANCE.m_jobs.push_back(f);
+				{
+					std::lock_guard<std::mutex> lock(jobMutex);
+					INSTANCE.m_jobs.push_back(f);
+				}
 				main_start = stop;
 			}
 			cv.notify_all();
@@ -321,8 +338,6 @@ void RenderMain(const unsigned int id)
 	ID3D11DeviceContext* deferred_context = nullptr;
 	dx::ConstantBuffer<basic_model_matrix_t> m_privateBuffer;
 	unsigned int t_id = id;
-	std::mutex mtx;
-	std::unique_lock<std::mutex> uqmtx(mtx);
 
 	// Create deferred context
 	D3D11Core::Get().CreateDeferredContext(&deferred_context);
@@ -336,37 +351,28 @@ void RenderMain(const unsigned int id)
 
 
 	// On Update
-	while (INSTANCE.GetHandlerStatus())
+	while (true)
 	{
-		// Sleep until called upon.
-		cv.wait(uqmtx, ShouldContinue);
-
-		if (!INSTANCE.GetHandlerStatus())
+		std::function<void(void*, void*)> func;
 		{
-			cv.notify_all();
-			break;
+			// Sleep until there is a job or the handler stops. The lock covers checking the
+			// condition and taking the job, and is released before the job runs.
+			std::unique_lock<std::mutex> lock(jobMutex);
+			cv.wait(lock, ShouldContinue);
+
+			if (!INSTANCE.GetHandlerStatus())
+				break;
+
+			thread::RenderThreadHandler::Get().UpdateStatus(t_id, thread::thread_working);
+			func = thread::RenderThreadHandler::Get().GetJob();
+			if (func)
+				thread::RenderThreadHandler::Get().PopJob();
 		}
 
-		EnterCriticalSection(&criticalSection);
-		thread::RenderThreadHandler::Get().UpdateStatus(t_id, thread::thread_working);
-		// Look for job.
-		std::function<void(void*, void*)> func = thread::RenderThreadHandler::Get().GetJob();
+		// Run render outside the lock so workers record their command lists in parallel.
 		if (func)
-		{
-			cv.notify_all();
-			thread::RenderThreadHandler::Get().PopJob();
-			LeaveCriticalSection(&criticalSection);
-
-			// Run render.
-			//double start = omp_get_wtime();
 			func(&m_privateBuffer, deferred_context);
-			//double end = omp_get_wtime() - start;
-			//std::cout << "Preparation for render took: " << end << "\n";
-		}
-		else
-		{
-			LeaveCriticalSection(&criticalSection);
-		}
+
 		thread::RenderThreadHandler::Get().UpdateStatus(t_id, thread::thread_running);
 	}
 	thread::RenderThreadHandler::UpdateStatus(t_id, thread::thread_done);
