@@ -23,6 +23,9 @@
 // Used to show and hide shopMenu
 static bool toggle = false;
 
+// Where the Options screen's back button goes: the main menu, or back into a running match
+static std::string s_optionsReturnScene = "MainMenu";
+
 
 namespace sceneHelp
 {
@@ -490,6 +493,7 @@ namespace sceneHelp
 
 		settingsButton->SetOnPressedEvent([=]()
 			{
+				s_optionsReturnScene = "MainMenu";
 				game->SetScene("Options");
 			});
 		quitButton->SetOnPressedEvent([=]()
@@ -651,6 +655,9 @@ namespace sceneHelp
 		settingsButton->SetOnPressedEvent([=]
 			{
 				pauseMenu->Hide();
+				// The match keeps running on the server; Options' back button returns here
+				s_optionsReturnScene = "Game";
+				game->SetScene("Options");
 			});
 		settingsButton->SetOnHoverEvent([=]()
 			{
@@ -917,7 +924,7 @@ namespace sceneHelp
 		rtd::Button* exitButton = general->AddElement<rtd::Button>("No.png", draw_t(padding.x, padding.y, widthScale / 24, height / 14), false);
 		exitButton->SetOnPressedEvent([=]()
 			{
-				game->SetScene("MainMenu");
+				game->SetScene(s_optionsReturnScene);
 				OptionSystem::Get().SetOption("BloomIntensity", std::to_string(thread::RenderThreadHandler::Get().GetRenderer()->GetBloomPass()->AdjustBloomIntensity()));
 				OptionSystem::Get().OnShutdown();
 			});
